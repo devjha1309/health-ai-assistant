@@ -1,0 +1,211 @@
+x-api-env: &api-env
+  APP_NAME: VitaCoach Health AI Assistant API
+  APP_ENV: development
+  DEBUG: "true"
+  API_V1_PREFIX: /api/v1
+  ALLOWED_ORIGINS: http://localhost:3010,http://127.0.0.1:3010,http://localhost:3000,http://127.0.0.1:3000
+  DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/health_ai
+  REDIS_URL: redis://redis:6379/0
+  QDRANT_URL: http://qdrant:6333
+  QDRANT_COLLECTION: health_knowledge
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  GROQ_API_KEY: ${GROQ_API_KEY:-}
+  LLM_BASE_URL: ${LLM_BASE_URL:-https://api.groq.com/openai/v1}
+  LLM_MODEL: ${LLM_MODEL:-llama-3.3-70b-versatile}
+  VISION_MODEL: ${VISION_MODEL:-qwen/qwen3.6-27b}
+  EMBEDDING_MODEL: text-embedding-3-large
+  JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-dev-secret}
+  JWT_REFRESH_SECRET_KEY: ${JWT_REFRESH_SECRET_KEY:-change-me-dev-refresh-secret}
+  JWT_ALGORITHM: HS256
+  JWT_ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-1440}
+  JWT_REFRESH_TOKEN_EXPIRE_DAYS: 7
+  CELERY_BROKER_URL: redis://redis:6379/1
+  CELERY_RESULT_BACKEND: redis://redis:6379/2
+  KNOWLEDGE_PATH: /app/knowledge
+  SECRET_KEY: ${SECRET_KEY:-change-me-dev-session-secret}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  GOOGLE_REDIRECT_URI: http://localhost:8000/api/v1/auth/google/callback
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: vitacoach-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: health_ai
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - vitacoach
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d health_ai"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: vitacoach-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - vitacoach
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.5
+    container_name: vitacoach-qdrant
+    restart: unless-stopped
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    networks:
+      - vitacoach
+    healthcheck:
+      test: ["CMD-SHELL", "true"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.api
+    container_name: vitacoach-api
+    restart: unless-stopped
+    environment:
+      <<: *api-env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./apps/api/src:/app/src
+      - ./knowledge:/app/knowledge:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    networks:
+      - vitacoach
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  worker:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.worker
+    container_name: vitacoach-worker
+    restart: unless-stopped
+    environment:
+      <<: *api-env
+    volumes:
+      - ./apps/api/src:/app/src
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - vitacoach
+
+  beat:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.worker
+    container_name: vitacoach-beat
+    restart: unless-stopped
+    command: ["celery", "-A", "src.workers.celery_app", "beat", "--loglevel=info"]
+    environment:
+      <<: *api-env
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - vitacoach
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.web
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
+    container_name: vitacoach-web
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
+      NEXT_PUBLIC_BRAND_NAME: VitaCoach
+    ports:
+      - "3010:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - vitacoach
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  flower:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.worker
+    container_name: vitacoach-flower
+    restart: unless-stopped
+    profiles:
+      - monitoring
+    command:
+      [
+        "celery",
+        "-A",
+        "src.workers.celery_app",
+        "flower",
+        "--broker=redis://redis:6379/1",
+        "--port=5555",
+      ]
+    ports:
+      - "5555:5555"
+    environment:
+      <<: *api-env
+    depends_on:
+      redis:
+        condition: service_healthy
+      worker:
+        condition: service_started
+    networks:
+      - vitacoach
+
+networks:
+  vitacoach:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  qdrant_data:

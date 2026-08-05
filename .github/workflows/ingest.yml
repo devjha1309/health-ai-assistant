@@ -1,0 +1,43 @@
+name: Ingest Knowledge Base
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: VitaCoach API base URL
+        required: true
+        default: https://api.vitacoach.example.com
+
+jobs:
+  ingest:
+    name: Re-ingest Knowledge
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wait for API health
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS "${{ inputs.api_url }}/health"; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "API not reachable" >&2
+          exit 1
+
+      - name: Trigger knowledge ingestion
+        run: |
+          curl -fsS -X POST "${{ inputs.api_url }}/api/v1/ingest/knowledge"
+          echo "Knowledge ingestion triggered successfully."
+
+      - name: Local validation stats
+        run: |
+          pip install ./apps/api
+          python - <<'PY'
+          from pathlib import Path
+          from src.ai.rag.ingest import ingest_directory
+
+          stats = ingest_directory(Path("knowledge"))
+          print("Local validation:", stats)
+          PY

@@ -1,0 +1,47 @@
+services:
+  api:
+    build:
+      target: development
+    command: ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    volumes:
+      - ./apps/api/src:/app/src:ro
+      - ./knowledge:/app/knowledge:ro
+    environment:
+      DEBUG: "true"
+
+  worker:
+    build:
+      target: development
+    command:
+      [
+        "watchmedo",
+        "auto-restart",
+        "--directory=./src",
+        "--pattern=*.py",
+        "--recursive",
+        "--",
+        "celery",
+        "-A",
+        "src.workers.celery_app",
+        "worker",
+        "--loglevel=info",
+      ]
+    volumes:
+      - ./apps/api/src:/app/src:ro
+
+  beat:
+    build:
+      target: development
+    volumes:
+      - ./apps/api/src:/app/src:ro
+
+  web:
+    build:
+      target: development
+    command: ["npm", "run", "dev"]
+    volumes:
+      - ./apps/web/src:/app/src
+      - ./apps/web/public:/app/public
+    environment:
+      NODE_ENV: development
+      NEXT_PUBLIC_API_URL: http://localhost:8000

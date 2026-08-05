@@ -1,0 +1,11 @@
+name,calories,protein_g,carbs_g,fat_g,fiber_g,category
+Chicken Breast (100g),165,31,0,3.6,0,protein
+Brown Rice (100g cooked),112,2.6,24,0.9,1.8,carb
+Avocado (100g),160,2,8.5,14.7,6.7,fat
+Greek Yogurt (100g),59,10,3.6,0.4,0,dairy
+Salmon (100g),208,20,0,13,0,protein
+Oats (100g dry),389,17,66,7,10.6,carb
+Spinach (100g),23,2.9,3.6,0.4,2.2,vegetable
+Banana (100g),89,1.1,23,0.3,2.6,fruit
+Egg (1 large),72,6.3,0.4,4.8,0,protein
+Almonds (28g),164,6,6,14,3.5,fat
